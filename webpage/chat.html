@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI 채팅</title>
+    <style>
+        :root {
+            --bg: #0f1419;
+            --surface: #1a2332;
+            --border: #2d3a4d;
+            --text: #e7ecf3;
+            --muted: #8b9cb3;
+            --user: #2563eb;
+            --assistant: #334155;
+            --accent: #38bdf8;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            display: flex;
+            flex-direction: column;
+        }
+        header {
+            padding: 0.75rem 1.25rem;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 1rem;
+            background: var(--surface);
+        }
+        header h1 {
+            margin: 0;
+            font-size: 1.1rem;
+            font-weight: 600;
+        }
+        header nav a {
+            color: var(--accent);
+            text-decoration: none;
+            font-size: 0.9rem;
+        }
+        header nav a:hover { text-decoration: underline; }
+        #messages {
+            flex: 1;
+            overflow-y: auto;
+            padding: 1rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.75rem;
+            max-width: 52rem;
+            width: 100%;
+            margin: 0 auto;
+        }
+        .bubble {
+            max-width: 85%;
+            padding: 0.65rem 0.9rem;
+            border-radius: 12px;
+            line-height: 1.5;
+            font-size: 0.95rem;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+        .bubble.user {
+            align-self: flex-end;
+            background: var(--user);
+            color: #fff;
+            border-bottom-right-radius: 4px;
+        }
+        .bubble.assistant {
+            align-self: flex-start;
+            background: var(--assistant);
+            border: 1px solid var(--border);
+            border-bottom-left-radius: 4px;
+        }
+        .bubble.error {
+            align-self: center;
+            background: #450a0a;
+            border: 1px solid #991b1b;
+            color: #fecaca;
+            max-width: 100%;
+        }
+        .bubble.loading {
+            align-self: flex-start;
+            color: var(--muted);
+            font-style: italic;
+            background: transparent;
+            border: none;
+        }
+        #composer {
+            padding: 1rem;
+            border-top: 1px solid var(--border);
+            background: var(--surface);
+        }
+        #composer-inner {
+            max-width: 52rem;
+            margin: 0 auto;
+            display: flex;
+            gap: 0.5rem;
+            align-items: flex-end;
+        }
+        #input {
+            flex: 1;
+            min-height: 44px;
+            max-height: 160px;
+            resize: none;
+            padding: 0.65rem 0.85rem;
+            border-radius: 10px;
+            border: 1px solid var(--border);
+            background: var(--bg);
+            color: var(--text);
+            font: inherit;
+            line-height: 1.4;
+        }
+        #input:focus {
+            outline: 2px solid var(--accent);
+            outline-offset: 1px;
+        }
+        #send {
+            padding: 0.65rem 1.1rem;
+            border: none;
+            border-radius: 10px;
+            background: var(--accent);
+            color: #0f172a;
+            font-weight: 600;
+            cursor: pointer;
+            min-height: 44px;
+        }
+        #send:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        #send:not(:disabled):hover { filter: brightness(1.05); }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>AI 채팅</h1>
+        <nav>
+            <a href="/">홈</a>
+            ·
+            <a href="/logout">로그아웃</a>
+        </nav>
+    </header>
+    <div id="messages" aria-live="polite"></div>
+    <div id="composer">
+        <div id="composer-inner">
+            <textarea id="input" rows="1" placeholder="메시지를 입력하세요…" aria-label="메시지"></textarea>
+            <button type="button" id="send">전송</button>
+        </div>
+    </div>
+    <script>
+        const messagesEl = document.getElementById("messages");
+        const input = document.getElementById("input");
+        const sendBtn = document.getElementById("send");
+
+        /** @type {{ role: string, content: string }[]} — user/assistant만 (시스템은 서버에서 추가) */
+        let history = [];
+
+        function appendBubble(role, text, extraClass) {
+            const div = document.createElement("div");
+            div.className = "bubble " + role + (extraClass ? " " + extraClass : "");
+            div.textContent = text;
+            messagesEl.appendChild(div);
+            messagesEl.scrollTop = messagesEl.scrollHeight;
+            return div;
+        }
+
+        function removeEl(el) {
+            if (el && el.parentNode) el.parentNode.removeChild(el);
+        }
+
+        async function sendMessage() {
+            const text = input.value.trim();
+            if (!text) return;
+
+            input.value = "";
+            input.style.height = "auto";
+            appendBubble("user", text);
+            history.push({ role: "user", content: text });
+
+            const loading = appendBubble("assistant", "답변을 불러오는 중…", "loading");
+            sendBtn.disabled = true;
+
+            try {
+                const res = await fetch("/api/chat", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    credentials: "same-origin",
+                    body: JSON.stringify({ messages: history })
+                });
+                const data = await res.json().catch(() => ({}));
+                removeEl(loading);
+
+                if (!res.ok) {
+                    history.pop();
+                    appendBubble("error", data.error || "요청에 실패했습니다.");
+                    return;
+                }
+
+                const reply = data.message?.content ?? "";
+                history.push({ role: "assistant", content: reply });
+                appendBubble("assistant", reply || "(빈 응답)");
+            } catch (e) {
+                removeEl(loading);
+                history.pop();
+                appendBubble("error", "네트워크 오류가 발생했습니다.");
+            } finally {
+                sendBtn.disabled = false;
+                input.focus();
+            }
+        }
+
+        sendBtn.addEventListener("click", sendMessage);
+        input.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage();
+            }
+        });
+        input.addEventListener("input", () => {
+            input.style.height = "auto";
+            input.style.height = Math.min(input.scrollHeight, 160) + "px";
+        });
+
+        appendBubble("assistant", "안녕하세요. 무엇을 도와드릴까요?");
+    </script>
+</body>
+</html>

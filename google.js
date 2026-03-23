@@ -46,6 +46,7 @@ app.use(
 );
 
 app.use(bodyParser.urlencoded({ extended: true }));
+app.use(express.json({ limit: "512kb" }));
 app.use(express.static("public"));
 app.use(passport.initialize());
 app.use(passport.session());
@@ -98,6 +99,82 @@ app.get("/login", (req, res) => {
 app.get("/", (req, res) => {
     if (!req.user) return res.redirect("/login");
     res.sendFile(path.join(__dirname, 'webpage', 'main.html'));
+});
+
+app.get("/chat", (req, res) => {
+    if (!req.user) return res.redirect("/login");
+    res.sendFile(path.join(__dirname, "webpage", "chat.html"));
+});
+
+const CHAT_SYSTEM_PROMPT =
+    "You are a helpful assistant. Reply concisely in the same language the user writes in (often Korean).";
+
+app.post("/api/chat", async (req, res) => {
+    if (!req.user) {
+        return res.status(401).json({ error: "로그인이 필요합니다." });
+    }
+
+    const apiKey = process.env.OPENAI_API_KEY;
+    if (!apiKey) {
+        return res.status(503).json({
+            error:
+                "OpenAI API 키가 없습니다. 서버 실행 전 환경 변수 OPENAI_API_KEY를 설정하세요.",
+        });
+    }
+
+    const raw = req.body && req.body.messages;
+    if (!Array.isArray(raw)) {
+        return res.status(400).json({ error: "messages 배열이 필요합니다." });
+    }
+
+    const sanitized = [];
+    for (const m of raw) {
+        if (!m || typeof m !== "object") continue;
+        const role = m.role;
+        const content = m.content;
+        if (role !== "user" && role !== "assistant") continue;
+        if (typeof content !== "string") continue;
+        const trimmed = content.trim();
+        if (!trimmed) continue;
+        sanitized.push({ role, content: trimmed.slice(0, 12000) });
+    }
+
+    const maxTurns = 40;
+    const turns = sanitized.length > maxTurns ? sanitized.slice(-maxTurns) : sanitized;
+    if (turns.length === 0) {
+        return res.status(400).json({ error: "보낼 메시지가 없습니다." });
+    }
+
+    const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
+    const messages = [{ role: "system", content: CHAT_SYSTEM_PROMPT }, ...turns];
+
+    try {
+        const apiRes = await fetch("https://api.openai.com/v1/chat/completions", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: "Bearer " + apiKey,
+            },
+            body: JSON.stringify({ model, messages }),
+        });
+
+        const data = await apiRes.json().catch(() => ({}));
+        if (!apiRes.ok) {
+            const msg =
+                (data.error && data.error.message) || "OpenAI API 요청이 실패했습니다.";
+            return res.status(apiRes.status >= 400 && apiRes.status < 600 ? apiRes.status : 502).json({
+                error: msg,
+            });
+        }
+
+        const text = data.choices && data.choices[0] && data.choices[0].message
+            ? data.choices[0].message.content || ""
+            : "";
+        res.json({ message: { role: "assistant", content: text } });
+    } catch (err) {
+        console.error("POST /api/chat:", err.message);
+        res.status(502).json({ error: "AI 서비스에 연결할 수 없습니다." });
+    }
 });
 
 app.get("/auth/google", passport.authenticate("google", { scope: ["email", "profile"] }));

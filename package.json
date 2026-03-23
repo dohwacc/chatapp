@@ -2,8 +2,9 @@
   "name": "passport-google-practice",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "google.js",
   "scripts": {
+    "start": "node google.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
